@@ -1,0 +1,103 @@
+{
+  "dataset": "vjchoudhary7/customer-segmentation-tutorial-in-python",
+  "source_csv": "D:\\code\\project portfolio\\Customer Segmentation\\data\\raw\\mall_customers.csv",
+  "best_cluster_count": 8,
+  "pca_explained_variance_ratio": [
+    0.3369004557101256,
+    0.26230644627185906
+  ],
+  "cluster_metrics": [
+    {
+      "cluster_count": 2,
+      "inertia": 588.8026767824936,
+      "silhouette_score": 0.2518152915788437,
+      "calinski_harabasz_score": 71.0205161185327
+    },
+    {
+      "cluster_count": 3,
+      "inertia": 476.78755441351586,
+      "silhouette_score": 0.25951265087431563,
+      "calinski_harabasz_score": 66.77277037868548
+    },
+    {
+      "cluster_count": 4,
+      "inertia": 386.82842558376666,
+      "silhouette_score": 0.3012323168801352,
+      "calinski_harabasz_score": 69.7825558048305
+    },
+    {
+      "cluster_count": 5,
+      "inertia": 327.35149864237934,
+      "silhouette_score": 0.31437614343154285,
+      "calinski_harabasz_score": 70.38799130825487
+    },
+    {
+      "cluster_count": 6,
+      "inertia": 275.04999356235817,
+      "silhouette_score": 0.3347379663130574,
+      "calinski_harabasz_score": 74.0522113306748
+    },
+    {
+      "cluster_count": 7,
+      "inertia": 236.2049470708688,
+      "silhouette_score": 0.3573771582429211,
+      "calinski_harabasz_score": 76.77827141548337
+    },
+    {
+      "cluster_count": 8,
+      "inertia": 199.7504611206557,
+      "silhouette_score": 0.3879927454351689,
+      "calinski_harabasz_score": 82.42277519536927
+    }
+  ],
+  "segments": [
+    {
+      "cluster": 0,
+      "segment_name": "Adult Affluent High-Spend Men",
+      "customer_count": 18,
+      "customer_share": 0.09
+    },
+    {
+      "cluster": 1,
+      "segment_name": "Mature Mid-Income Balanced-Spend Women",
+      "customer_count": 37,
+      "customer_share": 0.185
+    },
+    {
+      "cluster": 2,
+      "segment_name": "Adult Affluent Low-Spend Men",
+      "customer_count": 19,
+      "customer_share": 0.095
+    },
+    {
+      "cluster": 3,
+      "segment_name": "Young Mid-Income High-Spend Men",
+      "customer_count": 24,
+      "customer_share": 0.12
+    },
+    {
+      "cluster": 4,
+      "segment_name": "Young Mid-Income Balanced-Spend Women",
+      "customer_count": 34,
+      "customer_share": 0.17
+    },
+    {
+      "cluster": 5,
+      "segment_name": "Young Mainstream High-Spend Women",
+      "customer_count": 22,
+      "customer_share": 0.11
+    },
+    {
+      "cluster": 6,
+      "segment_name": "Mature Mainstream Low-Spend Men",
+      "customer_count": 27,
+      "customer_share": 0.135
+    },
+    {
+      "cluster": 7,
+      "segment_name": "Mature Affluent Low-Spend Women",
+      "customer_count": 19,
+      "customer_share": 0.095
+    }
+  ]
+}

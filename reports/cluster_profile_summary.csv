@@ -1,0 +1,9 @@
+cluster,customer_count,female_share,age_mean,annual_income_k_mean,spending_score_mean,age_median,annual_income_k_median,spending_score_median,customer_share,segment_name
+0,18,0.0,33.27777777777778,87.11111111111111,82.66666666666667,32.0,82.5,85.5,0.09,Adult Affluent High-Spend Men
+1,37,1.0,50.91891891891892,47.189189189189186,40.75675675675676,49.0,48.0,45.0,0.185,Mature Mid-Income Balanced-Spend Women
+2,19,0.0,38.473684210526315,85.89473684210526,14.210526315789474,40.0,81.0,13.0,0.095,Adult Affluent Low-Spend Men
+3,24,0.0,25.25,41.25,60.916666666666664,24.0,44.0,57.5,0.12,Young Mid-Income High-Spend Men
+4,34,1.0,26.0,39.529411764705884,59.5,24.0,39.5,54.5,0.17,Young Mid-Income Balanced-Spend Women
+5,22,1.0,32.54545454545455,85.27272727272727,80.5909090909091,32.0,78.5,81.0,0.11,Young Mainstream High-Spend Women
+6,27,0.0,58.03703703703704,47.629629629629626,38.851851851851855,59.0,49.0,46.0,0.135,Mature Mainstream Low-Spend Men
+7,19,1.0,41.21052631578947,87.89473684210526,24.57894736842105,41.0,79.0,24.0,0.095,Mature Affluent Low-Spend Women

@@ -1,6 +1,6 @@
 # Customer Segmentation
 
-Portfolio project for grouping customers by behavioral similarity so the business can identify useful segments for targeting, promotions, and decision making.
+This project groups customers by behavioral similarity so the business can identify useful segments for targeting, promotions, and decision making.
 
 ## What This Project Does
 

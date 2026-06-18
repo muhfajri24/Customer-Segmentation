@@ -1,6 +1,6 @@
 # Customer Segmentation
 
-This project groups customers by behavioral similarity so the business can identify useful segments for targeting, promotions, and decision making.
+This project groups customers by behavioral similarity using unsupervised learning so the business can identify useful segments for targeting, promotions, and decision making.
 
 ## What This Project Does
 
@@ -11,7 +11,14 @@ This project groups customers by behavioral similarity so the business can ident
 
 ## Why It Matters
 
-This project shows how Python can turn customer data into actionable segments that help explain who the customers are, which groups are high value, and how marketing can be more focused.
+This project demonstrates a practical unsupervised learning workflow: preparing behavioral data, building customer segments, evaluating clustering quality, and translating the output into interpretable business groups.
+
+## Data Science Focus
+
+- Unsupervised learning with clustering
+- Feature scaling and segmentation logic
+- Cluster evaluation with elbow and silhouette analysis
+- Segment profiling for decision support
 
 ## Primary Workflow
 

@@ -27,7 +27,7 @@ def validate_artifacts(root=None, write_reports=True, fail_on_error=True):
     if missing:
         result = {"status": "failed", "critical_errors": errors, "checks": checks}
     else:
-        comparison, stability, ranking = pd.read_csv(paths["comparison"]), pd.read_csv(paths["stability"]), pd.read_csv(paths["ranking"])
+        comparison, stability = pd.read_csv(paths["comparison"]), pd.read_csv(paths["stability"])
         profiles, playbook, customers = pd.read_csv(paths["profiles"]), pd.read_csv(paths["playbook"]), pd.read_csv(paths["customers"])
         metadata = json.loads(paths["metadata"].read_text(encoding="utf-8")); model, scaler = joblib.load(paths["model"]), joblib.load(paths["scaler"])
         sid, k = metadata["selected_scenario"]["id"], int(metadata["selected_k"])

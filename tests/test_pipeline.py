@@ -8,7 +8,17 @@ from sklearn.cluster import KMeans
 
 from src.artifact_validation import validate_artifacts
 from src.customer_matcher import load_final_artifacts, match_customer
-from src.customer_segmentation_pipeline import SCENARIOS, build_personas, build_scenario_preview, evaluate_scenarios, get_scenario_features, prepare_features, valid_cluster_counts, validate_customer_data
+from src.customer_segmentation_pipeline import (
+    SCENARIOS,
+    build_personas,
+    build_scenario_preview,
+    evaluate_scenarios,
+    get_scenario_features,
+    prepare_features,
+    valid_cluster_counts,
+    validate_customer_data,
+)
+
 
 @pytest.fixture
 def customers():

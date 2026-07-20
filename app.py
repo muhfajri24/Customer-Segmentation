@@ -4,7 +4,8 @@ import pandas as pd
 import plotly.express as px
 import streamlit as st
 
-from src.config import ARTIFACT_PATHS, PROJECT_ROOT as ROOT, SCENARIOS
+from src.config import ARTIFACT_PATHS, SCENARIOS
+from src.config import PROJECT_ROOT as ROOT
 from src.customer_matcher import match_customer
 from src.customer_segmentation_pipeline import build_scenario_preview
 

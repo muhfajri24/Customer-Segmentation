@@ -19,7 +19,17 @@ from sklearn.decomposition import PCA
 from sklearn.metrics import adjusted_rand_score, calinski_harabasz_score, davies_bouldin_score, silhouette_score
 from sklearn.preprocessing import MinMaxScaler, StandardScaler
 
-from src.config import DIAGNOSTICS_DIR as DIAGNOSTICS, EXPECTED_COLUMNS, FIGURES_DIR as FIGURES, K_MAX, K_MIN, METRICS_DIR as METRICS, MODELS_DIR as MODELS, PERSONAS_DIR as PERSONAS, PROCESSED_DIR as PROCESSED, PROJECT_ROOT as ROOT, RANDOM_STATE, RAW_DATA_PATH as RAW, REPORTS_DIR as REPORTS, SCENARIOS, STABILITY_SEEDS as SEEDS
+from src.config import DIAGNOSTICS_DIR as DIAGNOSTICS
+from src.config import EXPECTED_COLUMNS, K_MAX, K_MIN, RANDOM_STATE, SCENARIOS
+from src.config import FIGURES_DIR as FIGURES
+from src.config import METRICS_DIR as METRICS
+from src.config import MODELS_DIR as MODELS
+from src.config import PERSONAS_DIR as PERSONAS
+from src.config import PROCESSED_DIR as PROCESSED
+from src.config import PROJECT_ROOT as ROOT
+from src.config import RAW_DATA_PATH as RAW
+from src.config import REPORTS_DIR as REPORTS
+from src.config import STABILITY_SEEDS as SEEDS
 from src.exceptions import DatasetNotFoundError, DatasetSchemaError, InvalidClusterCountError, ScenarioConfigurationError
 
 

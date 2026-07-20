@@ -1,458 +1,272 @@
 from __future__ import annotations
 
+import io
 import json
-import shutil
-import warnings
+import math
+from itertools import combinations
 from pathlib import Path
 
 import joblib
-import kagglehub
+import matplotlib
+
+matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 import seaborn as sns
 from sklearn.cluster import KMeans
 from sklearn.decomposition import PCA
-from sklearn.metrics import calinski_harabasz_score, silhouette_score
-from sklearn.preprocessing import StandardScaler
+from sklearn.metrics import adjusted_rand_score, calinski_harabasz_score, davies_bouldin_score, silhouette_score
+from sklearn.preprocessing import MinMaxScaler, StandardScaler
 
-
-warnings.filterwarnings("ignore")
-sns.set_theme(style="whitegrid")
-
-PROJECT_ROOT = Path(__file__).resolve().parents[1]
-DATA_RAW_DIR = PROJECT_ROOT / "data" / "raw"
-DATA_PROCESSED_DIR = PROJECT_ROOT / "data" / "processed"
-MODELS_DIR = PROJECT_ROOT / "models"
-REPORTS_DIR = PROJECT_ROOT / "reports"
-FIGURES_DIR = REPORTS_DIR / "figures"
-POWERBI_DIR = PROJECT_ROOT / "powerbi"
-
-DATASET_SLUG = "vjchoudhary7/customer-segmentation-tutorial-in-python"
-K_RANGE = range(2, 9)
-RANDOM_STATE = 42
+from src.config import DIAGNOSTICS_DIR as DIAGNOSTICS, EXPECTED_COLUMNS, FIGURES_DIR as FIGURES, K_MAX, K_MIN, METRICS_DIR as METRICS, MODELS_DIR as MODELS, PERSONAS_DIR as PERSONAS, PROCESSED_DIR as PROCESSED, PROJECT_ROOT as ROOT, RANDOM_STATE, RAW_DATA_PATH as RAW, REPORTS_DIR as REPORTS, SCENARIOS, STABILITY_SEEDS as SEEDS
+from src.exceptions import DatasetNotFoundError, DatasetSchemaError, InvalidClusterCountError, ScenarioConfigurationError
 
 
 def ensure_directories() -> None:
-    """Create the project directory structure if it does not already exist."""
-    for folder in [DATA_RAW_DIR, DATA_PROCESSED_DIR, MODELS_DIR, REPORTS_DIR, FIGURES_DIR, POWERBI_DIR]:
-        folder.mkdir(parents=True, exist_ok=True)
-
-
-def download_dataset() -> Path:
-    """Download the Kaggle dataset and copy the main CSV into the project."""
-    dataset_path = Path(kagglehub.dataset_download(DATASET_SLUG))
-    csv_candidates = sorted(dataset_path.rglob("*.csv"))
-
-    if not csv_candidates:
-        raise FileNotFoundError(f"No CSV file was found inside {dataset_path}")
-
-    source_path = csv_candidates[0]
-    destination = DATA_RAW_DIR / "mall_customers.csv"
-    shutil.copy2(source_path, destination)
-    return destination
-
-
-def load_customer_data() -> pd.DataFrame:
-    """Load the staged customer dataset from the local raw-data folder."""
-    return pd.read_csv(DATA_RAW_DIR / "mall_customers.csv")
-
-
-def clean_customer_data(df: pd.DataFrame) -> pd.DataFrame:
-    """Standardize the dataset into a modeling-friendly customer table."""
-    cleaned = df.copy()
-    cleaned.columns = [column.strip() for column in cleaned.columns]
-    cleaned = cleaned.rename(
-        columns={
-            "CustomerID": "customer_id",
-            "Gender": "gender",
-            "Age": "age",
-            "Annual Income (k$)": "annual_income_k",
-            "Spending Score (1-100)": "spending_score",
-        }
-    )
-
-    expected_columns = {"customer_id", "gender", "age", "annual_income_k", "spending_score"}
-    missing_columns = expected_columns.difference(cleaned.columns)
-    if missing_columns:
-        raise ValueError(f"Missing expected columns: {sorted(missing_columns)}")
-
-    cleaned["gender"] = cleaned["gender"].astype(str).str.strip().str.title()
-    cleaned["gender_encoded"] = cleaned["gender"].map({"Female": 0, "Male": 1}).fillna(-1).astype(int)
-
-    numeric_columns = ["customer_id", "age", "annual_income_k", "spending_score"]
-    for column in numeric_columns:
-        cleaned[column] = pd.to_numeric(cleaned[column], errors="coerce")
-
-    cleaned = cleaned.dropna(subset=["age", "annual_income_k", "spending_score"]).drop_duplicates().reset_index(drop=True)
-    cleaned.to_csv(DATA_PROCESSED_DIR / "customer_segmentation_cleaned.csv", index=False)
-    return cleaned
-
-
-def build_feature_matrix(df: pd.DataFrame) -> tuple[pd.DataFrame, StandardScaler, np.ndarray]:
-    """Select clustering features and standardize them."""
-    feature_columns = ["age", "annual_income_k", "spending_score", "gender_encoded"]
-    features = df[feature_columns].copy()
-
-    scaler = StandardScaler()
-    scaled_features = scaler.fit_transform(features)
-    joblib.dump(scaler, MODELS_DIR / "feature_scaler.joblib")
-    return features, scaler, scaled_features
-
-
-def evaluate_cluster_counts(scaled_features: np.ndarray) -> pd.DataFrame:
-    """Compare several K values with inertia and clustering quality metrics."""
-    records: list[dict[str, float]] = []
-
-    for cluster_count in K_RANGE:
-        model = KMeans(n_clusters=cluster_count, random_state=RANDOM_STATE, n_init=20)
-        labels = model.fit_predict(scaled_features)
-        records.append(
-            {
-                "cluster_count": cluster_count,
-                "inertia": float(model.inertia_),
-                "silhouette_score": float(silhouette_score(scaled_features, labels)),
-                "calinski_harabasz_score": float(calinski_harabasz_score(scaled_features, labels)),
-            }
-        )
-
-    metrics_df = pd.DataFrame(records).sort_values("cluster_count").reset_index(drop=True)
-    metrics_df.to_csv(REPORTS_DIR / "metrics_summary.csv", index=False)
-    return metrics_df
-
-
-def fit_best_kmeans(scaled_features: np.ndarray, metrics_df: pd.DataFrame) -> tuple[KMeans, np.ndarray, int]:
-    """Train the final K-Means model using the best silhouette score."""
-    best_row = metrics_df.sort_values(
-        by=["silhouette_score", "calinski_harabasz_score"],
-        ascending=[False, False],
-    ).iloc[0]
-    best_k = int(best_row["cluster_count"])
-
-    model = KMeans(n_clusters=best_k, random_state=RANDOM_STATE, n_init=20)
-    labels = model.fit_predict(scaled_features)
-    joblib.dump(model, MODELS_DIR / "kmeans_model.joblib")
-    return model, labels, best_k
-
-
-def fit_pca_projection(scaled_features: np.ndarray) -> tuple[PCA, np.ndarray]:
-    """Project the standardized customer space into 2D for visualization."""
-    pca = PCA(n_components=2, random_state=RANDOM_STATE)
-    projection = pca.fit_transform(scaled_features)
-    joblib.dump(pca, MODELS_DIR / "pca_model.joblib")
-    return pca, projection
-
-
-def assign_segment_names(profile_df: pd.DataFrame) -> pd.DataFrame:
-    """Create business-friendly segment names from cluster profile patterns."""
-    enriched = profile_df.copy()
-    income_q1, income_q2 = enriched["annual_income_k_mean"].quantile([0.33, 0.66])
-    spend_q1, spend_q2 = enriched["spending_score_mean"].quantile([0.33, 0.66])
-    age_q1, age_q2 = enriched["age_mean"].quantile([0.33, 0.66])
-
-    def income_band(value: float) -> str:
-        if value <= income_q1:
-            return "Mid-Income"
-        if value >= income_q2:
-            return "Affluent"
-        return "Mainstream"
-
-    def spending_band(value: float) -> str:
-        if value <= spend_q1:
-            return "Low-Spend"
-        if value >= spend_q2:
-            return "High-Spend"
-        return "Balanced-Spend"
-
-    def age_band(value: float) -> str:
-        if value <= age_q1:
-            return "Young"
-        if value >= age_q2:
-            return "Mature"
-        return "Adult"
-
-    def gender_band(value: float) -> str:
-        return "Women" if value >= 0.5 else "Men"
-
-    enriched["segment_name"] = enriched.apply(
-        lambda row: f"{age_band(row['age_mean'])} {income_band(row['annual_income_k_mean'])} {spending_band(row['spending_score_mean'])} {gender_band(row['female_share'])}",
-        axis=1,
-    )
-    return enriched
-
-
-def build_cluster_profiles(segmented_df: pd.DataFrame) -> pd.DataFrame:
-    """Summarize each customer cluster with descriptive statistics."""
-    profile_df = (
-        segmented_df.groupby("cluster", as_index=False)
-        .agg(
-            customer_count=("customer_id", "count"),
-            female_share=("gender_encoded", lambda values: float((values == 0).mean())),
-            age_mean=("age", "mean"),
-            annual_income_k_mean=("annual_income_k", "mean"),
-            spending_score_mean=("spending_score", "mean"),
-            age_median=("age", "median"),
-            annual_income_k_median=("annual_income_k", "median"),
-            spending_score_median=("spending_score", "median"),
-        )
-        .sort_values("cluster")
-        .reset_index(drop=True)
-    )
-    profile_df["customer_share"] = profile_df["customer_count"] / profile_df["customer_count"].sum()
-    profile_df = assign_segment_names(profile_df)
-    profile_df.to_csv(REPORTS_DIR / "cluster_profile_summary.csv", index=False)
-    return profile_df
-
-
-def build_segmented_dataset(df: pd.DataFrame, labels: np.ndarray, projection: np.ndarray, profile_df: pd.DataFrame) -> pd.DataFrame:
-    """Attach cluster assignments and PCA coordinates to each customer row."""
-    segmented = df.copy()
-    segmented["cluster"] = labels
-    segmented["pca_1"] = projection[:, 0]
-    segmented["pca_2"] = projection[:, 1]
-    segmented = segmented.merge(profile_df[["cluster", "segment_name"]], on="cluster", how="left")
-    segmented.to_csv(DATA_PROCESSED_DIR / "customer_segments_labeled.csv", index=False)
-    return segmented
-
-
-def save_visualizations(segmented_df: pd.DataFrame, metrics_df: pd.DataFrame, profile_df: pd.DataFrame, pca: PCA) -> None:
-    """Create charts that are easy to explain in README files and demos."""
-    plt.figure(figsize=(12, 5))
-    plt.subplot(1, 2, 1)
-    sns.histplot(segmented_df["annual_income_k"], bins=20, kde=True, color="#4c78a8")
-    plt.title("Annual Income Distribution")
-    plt.xlabel("Annual Income (k$)")
-
-    plt.subplot(1, 2, 2)
-    sns.histplot(segmented_df["spending_score"], bins=20, kde=True, color="#f58518")
-    plt.title("Spending Score Distribution")
-    plt.xlabel("Spending Score")
-    plt.tight_layout()
-    plt.savefig(FIGURES_DIR / "feature_distributions.png", dpi=180)
-    plt.close()
-
-    plt.figure(figsize=(8, 5))
-    plt.plot(metrics_df["cluster_count"], metrics_df["inertia"], marker="o", linewidth=2, color="#54a24b")
-    plt.title("Elbow Curve for K-Means")
-    plt.xlabel("Number of Clusters")
-    plt.ylabel("Inertia")
-    plt.tight_layout()
-    plt.savefig(FIGURES_DIR / "elbow_curve.png", dpi=180)
-    plt.close()
-
-    plt.figure(figsize=(8, 5))
-    plt.plot(metrics_df["cluster_count"], metrics_df["silhouette_score"], marker="o", linewidth=2, color="#e45756")
-    plt.title("Silhouette Score by Cluster Count")
-    plt.xlabel("Number of Clusters")
-    plt.ylabel("Silhouette Score")
-    plt.tight_layout()
-    plt.savefig(FIGURES_DIR / "silhouette_scores.png", dpi=180)
-    plt.close()
-
-    plt.figure(figsize=(9, 6))
-    sns.scatterplot(
-        data=segmented_df,
-        x="annual_income_k",
-        y="spending_score",
-        hue="segment_name",
-        palette="tab10",
-        s=70,
-    )
-    plt.title("Customer Segments by Income and Spending")
-    plt.xlabel("Annual Income (k$)")
-    plt.ylabel("Spending Score")
-    plt.legend(title="Segment", bbox_to_anchor=(1.02, 1), loc="upper left")
-    plt.tight_layout()
-    plt.savefig(FIGURES_DIR / "income_spending_clusters.png", dpi=180)
-    plt.close()
-
-    plt.figure(figsize=(9, 6))
-    sns.scatterplot(
-        data=segmented_df,
-        x="pca_1",
-        y="pca_2",
-        hue="segment_name",
-        palette="tab10",
-        s=70,
-    )
-    plt.title("PCA Projection of Customer Clusters")
-    plt.xlabel(f"PCA 1 ({pca.explained_variance_ratio_[0] * 100:.1f}% variance)")
-    plt.ylabel(f"PCA 2 ({pca.explained_variance_ratio_[1] * 100:.1f}% variance)")
-    plt.legend(title="Segment", bbox_to_anchor=(1.02, 1), loc="upper left")
-    plt.tight_layout()
-    plt.savefig(FIGURES_DIR / "pca_cluster_visualization.png", dpi=180)
-    plt.close()
-
-    profile_for_plot = profile_df.sort_values("spending_score_mean", ascending=False)
-    plt.figure(figsize=(10, 5))
-    sns.barplot(data=profile_for_plot, x="segment_name", y="customer_count", hue="segment_name", palette="Set2", legend=False)
-    plt.title("Cluster Size by Segment")
-    plt.xlabel("Segment")
-    plt.ylabel("Customer Count")
-    plt.xticks(rotation=20, ha="right")
-    plt.tight_layout()
-    plt.savefig(FIGURES_DIR / "segment_sizes.png", dpi=180)
-    plt.close()
-
-
-def write_business_summary(profile_df: pd.DataFrame, metrics_df: pd.DataFrame, pca: PCA) -> None:
-    """Write a concise business-oriented interpretation of the clustering result."""
-    best_row = metrics_df.sort_values(
-        by=["silhouette_score", "calinski_harabasz_score"],
-        ascending=[False, False],
-    ).iloc[0]
-    top_segment = profile_df.sort_values("spending_score_mean", ascending=False).iloc[0]
-    cautious_segment = profile_df.sort_values("spending_score_mean", ascending=True).iloc[0]
-
-    summary_text = f"""# Customer Segmentation Business Summary
-
-## Segmentation Goal
-
-Group customers based on behavioral similarity so the business can tailor promotions, retention strategy, and merchandising decisions for each segment.
-
-## Best Cluster Configuration
-
-- Selected clusters: `{int(best_row["cluster_count"])}`
-- Selection rule: highest `silhouette_score`
-- Silhouette score: `{best_row["silhouette_score"]:.4f}`
-- Calinski-Harabasz score: `{best_row["calinski_harabasz_score"]:.2f}`
-- PCA explained variance: `{(pca.explained_variance_ratio_.sum() * 100):.2f}%`
-
-Cluster comparison:
-
-{metrics_df.to_markdown(index=False)}
-
-## Segment Snapshot
-
-{profile_df[["cluster", "segment_name", "customer_count", "customer_share", "age_mean", "annual_income_k_mean", "spending_score_mean"]].to_markdown(index=False)}
-
-## Key Business Insights
-
-1. `{top_segment["segment_name"]}` has the highest average spending score, making it a strong target for premium bundles, loyalty perks, and VIP-style communication.
-2. `{cautious_segment["segment_name"]}` spends the least on average, so activation campaigns should focus on personalized offers, low-risk upsell items, and message testing.
-3. Customer segmentation helps marketing avoid one-size-fits-all campaigns because each group shows a different mix of age, income, and spending intensity.
-
-## Recommended Demo Narrative
-
-1. Start with the customer distribution and explain the business goal.
-2. Show the elbow and silhouette charts to justify the chosen number of clusters.
-3. Open the PCA cluster visualization to show how the customer groups separate.
-4. Review `reports/cluster_profile_summary.csv` to explain each segment in business language.
-5. Close with what actions the business should take for the highest-value and lowest-engagement segments.
-"""
-
-    (REPORTS_DIR / "business_summary.md").write_text(summary_text, encoding="utf-8")
-
-
-def build_powerbi_outputs(segmented_df: pd.DataFrame, profile_df: pd.DataFrame) -> None:
-    """Export flat files that are easy to import into Power BI."""
-    dashboard_df = segmented_df.copy()
-    dashboard_df["gender_label"] = dashboard_df["gender"].fillna("Unknown")
-    dashboard_df["income_band"] = pd.cut(
-        dashboard_df["annual_income_k"],
-        bins=[-np.inf, 40, 70, np.inf],
-        labels=["Low Income", "Middle Income", "High Income"],
-    )
-    dashboard_df["spending_band"] = pd.cut(
-        dashboard_df["spending_score"],
-        bins=[-np.inf, 33, 66, np.inf],
-        labels=["Low Spend", "Medium Spend", "High Spend"],
-    )
-    dashboard_df["age_band"] = pd.cut(
-        dashboard_df["age"],
-        bins=[0, 25, 40, 60, np.inf],
-        labels=["18-25", "26-40", "41-60", "60+"],
-        include_lowest=True,
-    )
-    dashboard_df.to_csv(POWERBI_DIR / "customer_segmentation_dashboard.csv", index=False)
-
-    summary_by_segment = profile_df[
-        [
-            "cluster",
-            "segment_name",
-            "customer_count",
-            "customer_share",
-            "female_share",
-            "age_mean",
-            "annual_income_k_mean",
-            "spending_score_mean",
-        ]
-    ].copy()
-    summary_by_segment.to_csv(POWERBI_DIR / "summary_by_segment.csv", index=False)
-
-    summary_by_gender = (
-        dashboard_df.groupby("gender_label", as_index=False)
-        .agg(
-            customer_count=("customer_id", "count"),
-            average_income_k=("annual_income_k", "mean"),
-            average_spending_score=("spending_score", "mean"),
-        )
-    )
-    summary_by_gender.to_csv(POWERBI_DIR / "summary_by_gender.csv", index=False)
-
-    summary_by_income_band = (
-        dashboard_df.groupby("income_band", as_index=False, observed=False)
-        .agg(
-            customer_count=("customer_id", "count"),
-            average_age=("age", "mean"),
-            average_spending_score=("spending_score", "mean"),
-        )
-    )
-    summary_by_income_band.to_csv(POWERBI_DIR / "summary_by_income_band.csv", index=False)
-
-    summary_by_age_band = (
-        dashboard_df.groupby("age_band", as_index=False, observed=False)
-        .agg(
-            customer_count=("customer_id", "count"),
-            average_income_k=("annual_income_k", "mean"),
-            average_spending_score=("spending_score", "mean"),
-        )
-    )
-    summary_by_age_band.to_csv(POWERBI_DIR / "summary_by_age_band.csv", index=False)
-
-
-def save_project_metadata(dataset_path: Path, best_k: int, metrics_df: pd.DataFrame, profile_df: pd.DataFrame, pca: PCA) -> None:
-    """Store a compact JSON summary for quick inspection."""
-    metadata = {
-        "dataset": DATASET_SLUG,
-        "source_csv": str(dataset_path),
-        "best_cluster_count": best_k,
-        "pca_explained_variance_ratio": [float(value) for value in pca.explained_variance_ratio_],
-        "cluster_metrics": metrics_df.to_dict(orient="records"),
-        "segments": profile_df[["cluster", "segment_name", "customer_count", "customer_share"]].to_dict(orient="records"),
-    }
-    (REPORTS_DIR / "project_summary.json").write_text(json.dumps(metadata, indent=2), encoding="utf-8")
-
-
-def run_pipeline() -> dict[str, str]:
-    """Run the full customer segmentation workflow from download to reporting."""
-    ensure_directories()
-    dataset_path = download_dataset()
-    raw_df = load_customer_data()
-    cleaned_df = clean_customer_data(raw_df)
-    _, _, scaled_features = build_feature_matrix(cleaned_df)
-    metrics_df = evaluate_cluster_counts(scaled_features)
-    kmeans_model, labels, best_k = fit_best_kmeans(scaled_features, metrics_df)
-    pca_model, projection = fit_pca_projection(scaled_features)
-
-    temp_segmented = cleaned_df.copy()
-    temp_segmented["cluster"] = labels
-    profile_df = build_cluster_profiles(temp_segmented)
-    segmented_df = build_segmented_dataset(cleaned_df, labels, projection, profile_df)
-
-    save_visualizations(segmented_df, metrics_df, profile_df, pca_model)
-    write_business_summary(profile_df, metrics_df, pca_model)
-    build_powerbi_outputs(segmented_df, profile_df)
-    save_project_metadata(dataset_path, best_k, metrics_df, profile_df, pca_model)
-
-    print("Customer segmentation pipeline completed successfully.")
-    print(f"Best cluster count: {best_k}")
-    print(f"Cluster output: {DATA_PROCESSED_DIR / 'customer_segments_labeled.csv'}")
-
-    return {
-        "dataset_csv": str(dataset_path),
-        "best_cluster_count": str(best_k),
-        "cluster_output": str(DATA_PROCESSED_DIR / "customer_segments_labeled.csv"),
-        "model_path": str(MODELS_DIR / "kmeans_model.joblib"),
-        "trained_model_clusters": str(kmeans_model.n_clusters),
-    }
+    for path in (PROCESSED, MODELS, METRICS, DIAGNOSTICS, PERSONAS, FIGURES): path.mkdir(parents=True, exist_ok=True)
+
+
+def write_csv_if_changed(df: pd.DataFrame, path: Path) -> None:
+    """Avoid needless rewrites, which also makes reruns safer on Windows."""
+    path = Path(path)
+    content = df.to_csv(index=False, lineterminator="\n")
+    if path.exists():
+        try:
+            pd.testing.assert_frame_equal(pd.read_csv(path), df.reset_index(drop=True), check_dtype=False, check_exact=False, rtol=1e-12, atol=1e-12)
+            return
+        except (AssertionError, OSError, pd.errors.ParserError):
+            pass
+    path.write_text(content, encoding="utf-8", newline="")
+
+
+def write_text_if_changed(content: str, path: Path) -> None:
+    if path.exists() and path.read_text(encoding="utf-8") == content:
+        return
+    path.write_text(content, encoding="utf-8")
+
+
+def dump_joblib_if_changed(value: object, path: Path) -> None:
+    if path.exists():
+        try:
+            existing = joblib.load(path)
+            equivalent = type(existing) is type(value)
+            for attribute in ("n_clusters", "cluster_centers_", "mean_", "scale_", "components_", "explained_variance_ratio_"):
+                if hasattr(value, attribute):
+                    equivalent = equivalent and hasattr(existing, attribute) and np.allclose(np.asarray(getattr(existing, attribute)), np.asarray(getattr(value, attribute)), rtol=1e-12, atol=1e-12)
+            if equivalent:
+                return
+        except (OSError, EOFError, ValueError):
+            pass
+    joblib.dump(value, path)
+
+
+def normalize_columns(df: pd.DataFrame) -> pd.DataFrame:
+    out = df.copy(); out.columns = [str(c).strip() for c in out.columns]
+    return out.rename(columns={"CustomerID": "customer_id", "Gender": "gender", "Age": "age", "Annual Income (k$)": "annual_income_k", "Spending Score (1-100)": "spending_score"})
+
+
+def validate_customer_data(df: pd.DataFrame) -> pd.DataFrame:
+    out, errors = normalize_columns(df), []
+    required = set(EXPECTED_COLUMNS)
+    missing = sorted(required - set(out.columns))
+    if missing: raise DatasetSchemaError(f"Kolom wajib tidak ditemukan: {missing}")
+    for col in ("customer_id", "age", "annual_income_k", "spending_score"):
+        out[col] = pd.to_numeric(out[col], errors="coerce")
+        if out[col].isna().any(): errors.append(f"{col}: {out[col].isna().sum()} nilai kosong/bukan numerik")
+    out["gender"] = out.gender.astype("string").str.strip().str.title()
+    bad = sorted(out.loc[~out.gender.isin(["Female", "Male"]), "gender"].dropna().unique())
+    if bad or out.gender.isna().any(): errors.append(f"gender tidak valid: {bad}; kosong={out.gender.isna().sum()}")
+    if out.customer_id.duplicated(keep=False).any(): errors.append(f"customer_id duplikat: {out.customer_id.duplicated(keep=False).sum()} baris")
+    if out.duplicated(keep=False).any(): errors.append(f"rekaman duplikat: {out.duplicated(keep=False).sum()} baris")
+    for col, lo, hi in (("customer_id", 1, np.inf), ("age", 18, 100), ("annual_income_k", 0, 1000), ("spending_score", 1, 100)):
+        invalid = ~out[col].between(lo, hi)
+        if invalid.any(): errors.append(f"{col}: {invalid.sum()} nilai di luar {lo}–{hi}")
+    if errors: raise DatasetSchemaError("Validasi data gagal:\n- " + "\n- ".join(errors))
+    out["customer_id"] = out.customer_id.astype(int); out["gender_encoded"] = out.gender.map({"Female": 0, "Male": 1}).astype(int)
+    return out.reset_index(drop=True)
+
+
+def load_customer_data(path: Path = RAW) -> pd.DataFrame:
+    if not Path(path).exists(): raise DatasetNotFoundError(f"Dataset tidak ditemukan: {path}")
+    return validate_customer_data(pd.read_csv(path))
+
+
+def get_scenario_features(scenario_id: str) -> list[str]:
+    if scenario_id not in SCENARIOS: raise ScenarioConfigurationError(f"Skenario tidak dikenal: {scenario_id}")
+    features = list(SCENARIOS[scenario_id]["features"])
+    assert "customer_id" not in features, "customer_id tidak boleh menjadi fitur clustering"
+    return features
+
+
+def valid_cluster_counts(n_samples: int) -> list[int]:
+    if n_samples < 3: raise InvalidClusterCountError("Clustering membutuhkan sedikitnya 3 pelanggan")
+    return list(range(K_MIN, min(K_MAX, n_samples - 1) + 1))
+
+
+def prepare_features(df: pd.DataFrame, scenario_id: str) -> tuple[StandardScaler, np.ndarray]:
+    scaler = StandardScaler(); return scaler, scaler.fit_transform(df[get_scenario_features(scenario_id)])
+
+
+def build_scenario_preview(df: pd.DataFrame, scenario_id: str, cluster_count: int) -> pd.DataFrame:
+    """Build deterministic labels and PCA coordinates for the interactive lab."""
+    if cluster_count not in valid_cluster_counts(len(df)):
+        raise InvalidClusterCountError(f"K={cluster_count} tidak valid untuk {len(df)} pelanggan")
+    _, scaled = prepare_features(df, scenario_id)
+    labels = KMeans(n_clusters=cluster_count, random_state=RANDOM_STATE, n_init=20).fit_predict(scaled)
+    projection = PCA(n_components=2, random_state=RANDOM_STATE).fit_transform(scaled)
+    result = df.copy(); result["cluster"] = labels.astype(str); result["pca_1"], result["pca_2"] = projection[:, 0], projection[:, 1]
+    return result
+
+
+def _sizes(labels):
+    counts = pd.Series(labels).value_counts(); shares = counts / counts.sum()
+    return {"smallest_cluster_size": int(counts.min()), "largest_cluster_size": int(counts.max()), "smallest_cluster_share": float(shares.min()), "largest_cluster_share": float(shares.max()), "cluster_size_coefficient_of_variation": float(counts.std(ddof=0) / counts.mean())}
+
+
+def evaluate_scenarios(df):
+    metrics, stability = [], []
+    for sid, config in SCENARIOS.items():
+        _, values = prepare_features(df, sid)
+        for k in valid_cluster_counts(len(df)):
+            assignments, silhouettes = {}, []
+            for seed in SEEDS:
+                labels = KMeans(n_clusters=k, random_state=seed, n_init=20).fit_predict(values)
+                assignments[seed] = labels; silhouettes.append(silhouette_score(values, labels))
+            aris = [adjusted_rand_score(assignments[a], assignments[b]) for a, b in combinations(SEEDS, 2)]
+            stability.append({"scenario_id": sid, "scenario_label": config["label"], "cluster_count": k, "mean_stability_ari": np.mean(aris), "minimum_stability_ari": np.min(aris), "silhouette_mean_across_seeds": np.mean(silhouettes), "silhouette_std_across_seeds": np.std(silhouettes)})
+            model = KMeans(n_clusters=k, random_state=RANDOM_STATE, n_init=20); labels = model.fit_predict(values)
+            metrics.append({"scenario_id": sid, "scenario_label": config["label"], "feature_columns": "|".join(config["features"]), "cluster_count": k, "inertia": model.inertia_, "silhouette_score": silhouette_score(values, labels), "calinski_harabasz_score": calinski_harabasz_score(values, labels), "davies_bouldin_score": davies_bouldin_score(values, labels), **_sizes(labels)})
+    return pd.DataFrame(metrics), pd.DataFrame(stability)
+
+
+def rank_candidates(metrics, stability):
+    out = metrics.merge(stability, on=["scenario_id", "scenario_label", "cluster_count"])
+    pos = ["silhouette_score", "calinski_harabasz_score", "mean_stability_ari", "minimum_stability_ari", "smallest_cluster_share"]
+    neg = ["davies_bouldin_score", "cluster_size_coefficient_of_variation", "silhouette_std_across_seeds"]
+    for sid, config in SCENARIOS.items():
+        out.loc[out.scenario_id == sid, "interpretability_score"] = config["interpretability"]; out.loc[out.scenario_id == sid, "actionability_score"] = config["actionability"]
+    for col in pos + neg:
+        scaled = MinMaxScaler().fit_transform(out[[col]]).ravel(); out["normalized_" + col] = 1 - scaled if col in neg else scaled
+    weights = {"silhouette_score": .15, "calinski_harabasz_score": .1, "davies_bouldin_score": .1, "mean_stability_ari": .15, "minimum_stability_ari": .1, "smallest_cluster_share": .1, "cluster_size_coefficient_of_variation": .05, "silhouette_std_across_seeds": .05}
+    out["quantitative_score"] = sum(out["normalized_" + k] * w for k, w in weights.items())
+    out["decision_score"] = out.quantitative_score + .1 * out.interpretability_score + .1 * out.actionability_score
+    out["rank"] = out.decision_score.rank(method="first", ascending=False).astype(int)
+    out["framework_note"] = "Skor multi-kriteria; interpretabilitas/actionability adalah judgement desain terdokumentasi"
+    return out.sort_values("rank").reset_index(drop=True)
+
+
+def _entropy(series):
+    p = series.value_counts(normalize=True); return float(-(p * np.log2(p)).sum())
+
+
+def _cramers_v(gender, labels):
+    observed = pd.crosstab(gender, labels).to_numpy(float); expected = np.outer(observed.sum(1), observed.sum(0)) / observed.sum()
+    chi2 = np.divide((observed - expected) ** 2, expected, out=np.zeros_like(expected), where=expected > 0).sum()
+    return math.sqrt(chi2 / (observed.sum() * max(1, min(observed.shape) - 1)))
+
+
+def build_gender_diagnostics(df, ranking):
+    detail, summary = [], []
+    for sid in SCENARIOS:
+        candidate = ranking[ranking.scenario_id == sid].iloc[0]; _, values = prepare_features(df, sid)
+        labels = KMeans(n_clusters=int(candidate.cluster_count), random_state=RANDOM_STATE, n_init=20).fit_predict(values); rows = []
+        for cluster in sorted(np.unique(labels)):
+            genders = df.loc[labels == cluster, "gender"]; entropy = _entropy(genders)
+            row = {"scenario_id": sid, "scenario_label": SCENARIOS[sid]["label"], "cluster_count": int(candidate.cluster_count), "cluster": int(cluster), "customer_count": len(genders), "female_share": (genders == "Female").mean(), "male_share": (genders == "Male").mean(), "gender_entropy_bits": entropy, "is_gender_pure": entropy == 0}
+            rows.append(row); detail.append(row)
+        pure = sum(r["is_gender_pure"] for r in rows)
+        distance_share = np.nan
+        if "gender_encoded" in get_scenario_features(sid):
+            feature_frame = pd.DataFrame(values, columns=get_scenario_features(sid))
+            squared_differences = (feature_frame.to_numpy()[:, None, :] - feature_frame.to_numpy()[None, :, :]) ** 2
+            upper = np.triu_indices(len(df), k=1)
+            totals = squared_differences[upper].sum(axis=1)
+            gender_component = squared_differences[upper][:, get_scenario_features(sid).index("gender_encoded")]
+            distance_share = float(np.mean(np.divide(gender_component, totals, out=np.zeros_like(totals), where=totals > 0)))
+        summary.append({"scenario_id": sid, "scenario_label": SCENARIOS[sid]["label"], "cluster_count": int(candidate.cluster_count), "gender_pure_cluster_count": pure, "gender_pure_cluster_share": pure / len(rows), "cramers_v_gender_cluster": _cramers_v(df.gender, labels), "mean_cluster_gender_entropy_bits": np.mean([r["gender_entropy_bits"] for r in rows]), "mean_gender_share_of_pairwise_squared_distance": distance_share})
+    return pd.DataFrame(detail), pd.DataFrame(summary)
+
+
+def choose_final_candidate(ranking):
+    best, non_gender = ranking.iloc[0], ranking[ranking.scenario_id != "gender_diagnostic"].iloc[0]
+    return non_gender if best.scenario_id == "gender_diagnostic" and best.decision_score < non_gender.decision_score + .05 else best
+
+
+def build_personas(df, labels):
+    work = df.copy(); work["cluster"] = labels; overall = df[["age", "annual_income_k", "spending_score"]].mean()
+    p = work.groupby("cluster", as_index=False).agg(customer_count=("customer_id", "count"), age_mean=("age", "mean"), age_median=("age", "median"), annual_income_k_mean=("annual_income_k", "mean"), annual_income_k_median=("annual_income_k", "median"), spending_score_mean=("spending_score", "mean"), spending_score_median=("spending_score", "median"), female_share=("gender", lambda x: (x == "Female").mean()), male_share=("gender", lambda x: (x == "Male").mean()))
+    p["customer_share"] = p.customer_count / len(df)
+    for f in ("age", "annual_income_k", "spending_score"): p[f + "_distance_from_overall"] = p[f + "_mean"] - overall[f]
+    def base(r):
+        hi, hs, young, old = r.annual_income_k_mean >= overall.annual_income_k, r.spending_score_mean >= overall.spending_score, r.age_mean <= overall.age - 5, r.age_mean >= overall.age + 5
+        if hi and hs: return "Premium Enthusiasts"
+        if hi: return "Affluent but Cautious"
+        if hs and young: return "Emerging Spenders"
+        if not hs and old: return "Value-Conscious Adults"
+        if hs: return "Active Mainstream Shoppers"
+        return "Mainstream Shoppers"
+    seen, names = {}, []
+    for name in p.apply(base, axis=1): seen[name] = seen.get(name, 0) + 1; names.append(name if seen[name] == 1 else f"{name} {seen[name]}")
+    p["persona_name"] = names; p["description"] = p.apply(lambda r: f"Usia rata-rata {r.age_mean:.0f} tahun, pendapatan {r.annual_income_k_mean:.0f}k, dan skor belanja {r.spending_score_mean:.0f}.", axis=1)
+    p["defining_characteristics"] = p.apply(lambda r: f"Median usia {r.age_median:.0f}; pendapatan {r.annual_income_k_median:.0f}k; belanja {r.spending_score_median:.0f}.", axis=1)
+    p["primary_objective"] = np.where(p.spending_score_mean >= overall.spending_score, "Menguji relevansi penawaran bernilai tambah", "Menguji apakah insentif yang jelas meningkatkan respons")
+    p["recommended_offer_type"] = np.where(p.annual_income_k_mean >= overall.annual_income_k, "Kurasi premium atau akses awal", "Paket hemat atau insentif percobaan")
+    p["recommended_message_angle"] = np.where(p.spending_score_mean >= overall.spending_score, "Tekankan manfaat dan pengalaman", "Tekankan nilai, kejelasan harga, dan risiko percobaan yang rendah")
+    p["marketing_opportunity"] = np.where(p.spending_score_mean >= overall.spending_score, "Uji penawaran bernilai tambah yang relevan dengan profil.", "Uji insentif ringan tanpa menyimpulkan alasan skor belanja yang rendah.")
+    p["recommended_campaign"] = np.where(p.annual_income_k_mean >= overall.annual_income_k, "Eksperimen discovery penawaran premium yang dipersonalisasi", "Eksperimen paket hemat dengan ajakan bertindak yang terukur")
+    p["recommended_channel"] = "Email atau paid social yang dapat diukur"; p["suggested_kpi"] = "Click-through rate dan conversion rate per persona"; p["implementation_priority"] = np.where(p.customer_share >= .18, "Tinggi—basis pelanggan relatif besar", "Menengah—uji pada sampel terbatas terlebih dahulu")
+    p["profile_evidence"] = p.apply(lambda r: f"Pendapatan rata-rata {r.annual_income_k_mean:.1f}k; skor belanja {r.spending_score_mean:.1f}; share {r.customer_share:.1%}.", axis=1)
+    p["caution_or_limitation"] = "Skor belanja tidak menjelaskan motivasi; kampanye adalah hipotesis yang harus diuji."
+    cols = ["cluster", "persona_name", "primary_objective", "recommended_offer_type", "recommended_message_angle", "marketing_opportunity", "recommended_campaign", "recommended_channel", "suggested_kpi", "implementation_priority", "profile_evidence", "caution_or_limitation"]
+    return p, p[cols].copy()
+
+
+def save_figures(metrics, stability, ranking, gender, segmented, profiles):
+    sns.set_theme(style="whitegrid")
+    def save(name):
+        plt.tight_layout(); buffer = io.BytesIO(); plt.savefig(buffer, format="png", dpi=180, bbox_inches="tight"); plt.close(); content = buffer.getvalue(); path = FIGURES / name
+        if path.exists():
+            try:
+                if np.array_equal(plt.imread(path), plt.imread(io.BytesIO(content))): return
+            except (OSError, ValueError):
+                pass
+        path.write_bytes(content)
+    plt.figure(figsize=(10, 6)); sns.lineplot(data=metrics, x="cluster_count", y="silhouette_score", hue="scenario_label", marker="o"); plt.title("Feature Choice Changes Cluster Separation at Every K"); plt.xlabel("Number of clusters (K)"); plt.ylabel("Silhouette score (higher is better)"); save("scenario_metric_comparison.png")
+    plt.figure(figsize=(10, 6)); sns.lineplot(data=stability, x="cluster_count", y="mean_stability_ari", hue="scenario_label", marker="o"); plt.title("Random-Seed Stability Depends on Both Features and K"); plt.xlabel("Number of clusters (K)"); plt.ylabel("Mean pairwise ARI (higher is more stable)"); save("cluster_stability_comparison.png")
+    top = ranking.loc[ranking.groupby("scenario_id").decision_score.idxmax()]; plt.figure(figsize=(10, 5.5)); sns.barplot(data=top, x="scenario_label", y="decision_score", hue="scenario_label", legend=False); plt.xticks(rotation=10, ha="right"); plt.title("Classic Marketing Map Leads the Multi-Criteria Ranking"); plt.xlabel("Feature scenario"); plt.ylabel("Decision score"); save("feature_scenario_comparison.png")
+    plt.figure(figsize=(11, 7)); sns.scatterplot(data=segmented, x="annual_income_k", y="spending_score", hue="persona_name", s=60); plt.legend(bbox_to_anchor=(1.02, 1), loc="upper left"); plt.title("Five Personas Occupy Distinct Income–Spending Regions"); plt.xlabel("Annual income (k$)"); plt.ylabel("Spending score (1–100)"); save("final_persona_map.png")
+    heat = profiles.set_index("persona_name")[["age_mean", "annual_income_k_mean", "spending_score_mean"]]; heat = (heat - heat.mean()) / heat.std(ddof=0); heat.columns = ["Age", "Annual income", "Spending score"]; plt.figure(figsize=(9.5, max(4.5, len(heat) * .7))); sns.heatmap(heat, annot=True, cmap="vlag", center=0, fmt=".1f", cbar_kws={"label": "Profile z-score"}); plt.title("Normalized Profiles Reveal Each Persona's Defining Attributes"); plt.xlabel("Profile attribute"); plt.ylabel("Persona"); plt.xticks(rotation=0); save("persona_profile_heatmap.png")
+    plt.figure(figsize=(10, 5.5)); sns.barplot(data=profiles.sort_values("customer_count"), y="persona_name", x="customer_count", hue="persona_name", legend=False); plt.title("Mainstream Shoppers Form the Largest Final Persona"); plt.xlabel("Customer count"); plt.ylabel("Persona"); save("persona_size_distribution.png")
+    plt.figure(figsize=(10, 5.5)); sns.barplot(data=gender, x="scenario_label", y="cramers_v_gender_cluster", hue="scenario_label", legend=False); plt.ylim(0, 1); plt.xticks(rotation=10, ha="right"); plt.title("Gender Nearly Determines Clusters in the Diagnostic Design"); plt.xlabel("Feature scenario"); plt.ylabel("Cramér's V: gender vs. cluster"); save("gender_dominance_comparison.png")
+
+
+def write_reports(gender, profiles):
+    write_text_if_changed("# Gender Diagnostic Summary\n\nGender dianalisis sebagai isu dominasi fitur dan desain segmentasi; bukan klaim fairness.\n\n" + gender.to_markdown(index=False) + "\n\nCramér's V mendekati 1 menandakan asosiasi kuat; entropy mendekati 0 menandakan cluster homogen.\n", DIAGNOSTICS / "gender_diagnostic_summary.md")
+    cards = ["# Persona Cards", ""]
+    for _, r in profiles.iterrows(): cards += [f"## {r.persona_name}", "", r.description, "", f"- Karakteristik: {r.defining_characteristics}", f"- Peluang: {r.marketing_opportunity}", f"- Kampanye: {r.recommended_campaign}", f"- Kanal: {r.recommended_channel}", f"- KPI: {r.suggested_kpi}", f"- Batasan: {r.caution_or_limitation}", ""]
+    write_text_if_changed("\n".join(cards), PERSONAS / "persona_cards.md")
+    dictionary = ["# Persona Dictionary", "", "Persona names are generated deterministically from the final cluster profiles. They describe observed attributes, not future behavior.", ""]
+    playbook = ["# Marketing Playbook", "", "Every recommendation below is a testable hypothesis, not a predicted outcome.", ""]
+    for _, r in profiles.iterrows():
+        dictionary += [f"## {r.persona_name}", "", f"**Profile summary.** {r.description}", "", f"**What differentiates it.** {r.defining_characteristics}", "", f"**Marketing opportunity.** {r.marketing_opportunity}", "", f"**Possible campaign.** {r.recommended_campaign}", "", f"**Possible KPI.** {r.suggested_kpi}", "", "**What cannot be concluded.** The data cannot establish loyalty, purchase frequency, product preference, retention, or why a customer received a given spending score.", ""]
+        playbook += [f"## {r.persona_name}", "", f"- Observed profile: {r.profile_evidence}", f"- Primary objective: {r.primary_objective}", f"- Offer type: {r.recommended_offer_type}", f"- Message angle: {r.recommended_message_angle}", f"- Suggested experiment: {r.recommended_campaign}", f"- Channel: {r.recommended_channel}", f"- KPI: {r.suggested_kpi}", f"- Priority: {r.implementation_priority}", f"- Caution: {r.caution_or_limitation}", ""]
+    write_text_if_changed("\n".join(dictionary), PERSONAS / "PERSONA_DICTIONARY.md")
+    write_text_if_changed("\n".join(playbook), PERSONAS / "MARKETING_PLAYBOOK.md")
+    write_text_if_changed("# Limitations\n\n- Dataset hanya 200 pelanggan mall.\n- Spending score adalah indeks dengan konteks terbatas.\n- Tidak ada riwayat transaksi, frekuensi, recency, respons kampanye, atau preferensi produk.\n- Persona deskriptif, bukan kausal; rekomendasi pemasaran adalah hipotesis.\n- Gender hanya untuk diagnostik/profiling kecuali dijustifikasi.\n- Segmentasi mungkin tidak generalizable.\n- K-Means dan ranking memiliki asumsi metode serta bobot judgement desain.\n", REPORTS / "limitations.md")
+
+
+def run_pipeline():
+    ensure_directories(); df = load_customer_data(); write_csv_if_changed(df, PROCESSED / "customer_segmentation_cleaned.csv")
+    metrics, stability = evaluate_scenarios(df); ranking = rank_candidates(metrics, stability); gender_detail, gender_summary = build_gender_diagnostics(df, ranking); selected = choose_final_candidate(ranking)
+    sid, k = selected.scenario_id, int(selected.cluster_count); scaler, values = prepare_features(df, sid); model = KMeans(n_clusters=k, random_state=RANDOM_STATE, n_init=20).fit(values); labels = model.labels_
+    profiles, playbook = build_personas(df, labels); mapping = {str(int(r.cluster)): r.persona_name for _, r in profiles.iterrows()}; pca = PCA(n_components=2, random_state=RANDOM_STATE).fit(values); xy = pca.transform(values)
+    segmented = df.copy(); segmented["cluster"] = labels; segmented["persona_name"] = [mapping[str(x)] for x in labels]; segmented["pca_1"], segmented["pca_2"] = xy[:, 0], xy[:, 1]
+    write_csv_if_changed(metrics, METRICS / "scenario_cluster_comparison.csv"); write_csv_if_changed(stability, METRICS / "cluster_stability.csv"); write_csv_if_changed(ranking, METRICS / "segment_design_ranking.csv"); write_csv_if_changed(gender_detail, DIAGNOSTICS / "gender_cluster_diagnostic.csv"); write_csv_if_changed(profiles, PERSONAS / "persona_profiles.csv"); write_csv_if_changed(playbook, PERSONAS / "marketing_playbook.csv"); write_csv_if_changed(segmented, PROCESSED / "customer_segments_labeled.csv")
+    dump_joblib_if_changed(scaler, MODELS / "final_segment_scaler.joblib"); dump_joblib_if_changed(model, MODELS / "final_segment_model.joblib"); dump_joblib_if_changed(pca, MODELS / "final_segment_pca.joblib")
+    m = metrics[(metrics.scenario_id == sid) & (metrics.cluster_count == k)].iloc[0]; s = stability[(stability.scenario_id == sid) & (stability.cluster_count == k)].iloc[0]
+    metadata = {"selected_scenario": {"id": sid, "label": SCENARIOS[sid]["label"]}, "feature_columns": get_scenario_features(sid), "selected_k": k, "random_state": RANDOM_STATE, "evaluation_metrics": {x: float(m[x]) for x in ["inertia", "silhouette_score", "calinski_harabasz_score", "davies_bouldin_score", "smallest_cluster_share", "largest_cluster_share", "cluster_size_coefficient_of_variation"]}, "stability_metrics": {x: float(s[x]) for x in ["mean_stability_ari", "minimum_stability_ari", "silhouette_std_across_seeds"]}, "excluded_columns": [x for x in ["customer_id", "gender", "gender_encoded"] if x not in get_scenario_features(sid)], "persona_mapping": mapping, "selection_language": "Recommended under a documented multi-criteria framework; not objectively optimal."}
+    write_text_if_changed(json.dumps(metadata, indent=2), MODELS / "final_segment_metadata.json"); write_reports(gender_summary, profiles); save_figures(metrics, stability, ranking, gender_summary, segmented, profiles)
+    from src.artifact_validation import validate_artifacts
+    validate_artifacts(ROOT, write_reports=True, fail_on_error=True)
+    return {"selected_scenario": sid, "selected_k": k, "customers": len(df), "persona_count": len(profiles)}

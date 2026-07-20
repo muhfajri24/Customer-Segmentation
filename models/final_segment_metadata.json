@@ -1,0 +1,39 @@
+{
+  "selected_scenario": {
+    "id": "classic_marketing_map",
+    "label": "Classic Marketing Map"
+  },
+  "feature_columns": [
+    "annual_income_k",
+    "spending_score"
+  ],
+  "selected_k": 5,
+  "random_state": 42,
+  "evaluation_metrics": {
+    "inertia": 65.56840815571681,
+    "silhouette_score": 0.5546571631111091,
+    "calinski_harabasz_score": 248.64932001536357,
+    "davies_bouldin_score": 0.5722356162263352,
+    "smallest_cluster_share": 0.11,
+    "largest_cluster_share": 0.405,
+    "cluster_size_coefficient_of_variation": 0.5385164807134504
+  },
+  "stability_metrics": {
+    "mean_stability_ari": 1.0,
+    "minimum_stability_ari": 1.0,
+    "silhouette_std_across_seeds": 0.0
+  },
+  "excluded_columns": [
+    "customer_id",
+    "gender",
+    "gender_encoded"
+  ],
+  "persona_mapping": {
+    "0": "Mainstream Shoppers",
+    "1": "Premium Enthusiasts",
+    "2": "Emerging Spenders",
+    "3": "Affluent but Cautious",
+    "4": "Value-Conscious Adults"
+  },
+  "selection_language": "Recommended under a documented multi-criteria framework; not objectively optimal."
+}

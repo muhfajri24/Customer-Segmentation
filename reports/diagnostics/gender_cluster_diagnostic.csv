@@ -1,0 +1,22 @@
+scenario_id,scenario_label,cluster_count,cluster,customer_count,female_share,male_share,gender_entropy_bits,is_gender_pure
+classic_marketing_map,Classic Marketing Map,5,0,81,0.5925925925925926,0.4074074074074074,0.9751190649408661,False
+classic_marketing_map,Classic Marketing Map,5,1,39,0.5384615384615384,0.46153846153846156,0.9957274520849255,False
+classic_marketing_map,Classic Marketing Map,5,2,22,0.5909090909090909,0.4090909090909091,0.9760206482366149,False
+classic_marketing_map,Classic Marketing Map,5,3,35,0.45714285714285713,0.5428571428571428,0.9946937953613058,False
+classic_marketing_map,Classic Marketing Map,5,4,23,0.6086956521739131,0.391304347826087,0.9656361333706098,False
+lifecycle_persona,Lifecycle Persona,6,0,33,0.42424242424242425,0.5757575757575758,0.9833761901392235,False
+lifecycle_persona,Lifecycle Persona,6,1,45,0.5777777777777777,0.4222222222222222,0.9824740868386409,False
+lifecycle_persona,Lifecycle Persona,6,2,24,0.5833333333333334,0.4166666666666667,0.9798687566511528,False
+lifecycle_persona,Lifecycle Persona,6,3,39,0.5384615384615384,0.46153846153846156,0.9957274520849255,False
+lifecycle_persona,Lifecycle Persona,6,4,38,0.631578947368421,0.3684210526315789,0.9494520153879484,False
+lifecycle_persona,Lifecycle Persona,6,5,21,0.6190476190476191,0.38095238095238093,0.9587118829771318,False
+gender_diagnostic,Gender Diagnostic,10,0,26,0.0,1.0,-0.0,True
+gender_diagnostic,Gender Diagnostic,10,1,24,0.0,1.0,-0.0,True
+gender_diagnostic,Gender Diagnostic,10,2,14,0.9285714285714286,0.07142857142857142,0.37123232664087563,False
+gender_diagnostic,Gender Diagnostic,10,3,21,1.0,0.0,-0.0,True
+gender_diagnostic,Gender Diagnostic,10,4,26,1.0,0.0,-0.0,True
+gender_diagnostic,Gender Diagnostic,10,5,19,0.0,1.0,-0.0,True
+gender_diagnostic,Gender Diagnostic,10,6,25,1.0,0.0,-0.0,True
+gender_diagnostic,Gender Diagnostic,10,7,18,0.0,1.0,-0.0,True
+gender_diagnostic,Gender Diagnostic,10,8,13,1.0,0.0,-0.0,True
+gender_diagnostic,Gender Diagnostic,10,9,14,1.0,0.0,-0.0,True

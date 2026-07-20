@@ -1,0 +1,17 @@
+repos:
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v5.0.0
+    hooks:
+      - id: trailing-whitespace
+        exclude: ^(data|reports|powerbi)/
+      - id: end-of-file-fixer
+        exclude: ^(data|reports|powerbi)/
+      - id: check-yaml
+      - id: check-added-large-files
+        args: ["--maxkb=10000"]
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.9.10
+    hooks:
+      - id: ruff
+        args: ["--fix"]
+        files: ^(src|tests)/.*\.py$|^(app|run_pipeline)\.py$
